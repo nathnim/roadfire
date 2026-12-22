@@ -1,1 +1,884 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cháy hầm Hải Vân</title>
+<meta name="description" content="Mô phỏng 3D cháy xe buýt điện trong hầm Hải Vân, ghi dữ liệu, xuất CSV và lưu lên Google Sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Be+Vietnam+Pro:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-bleed 3D tunnel; HUD at top (name + clock), tabbed control dock at bottom. Single dark look: the scene is a tunnel interior. */
+:root{
+  --bg:#0a0d11;
+  --panel:rgba(12,16,21,.9);
+  --line:#2a323c;
+  --fg:#ebe6dd;
+  --muted:#8f99a4;
+  --fire:#ff8a3d;
+  --vent:#62c3d8;
+  --ok:#5cc47d;
+  --bad:#ff5d50;
+  --f-display:'Barlow Condensed','Arial Narrow',sans-serif;
+  --f-body:'Be Vietnam Pro',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:13px;line-height:1.45}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
+#ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;gap:12px;
+  padding-top:calc(12px + env(safe-area-inset-top,0px));padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.brand,.clock,.dock{pointer-events:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.brand{padding:10px 14px;min-width:0;max-width:440px}
+.eyebrow{font-family:var(--f-display);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--vent);font-size:12px}
+h1{font-family:var(--f-display);font-weight:700;font-size:26px;line-height:1.05;margin:2px 0 4px;text-wrap:balance;letter-spacing:.01em}
+h2{font-family:var(--f-display);font-weight:600;font-size:16px;letter-spacing:.04em;text-transform:uppercase;margin:0 0 6px;color:var(--fg)}
+.sub{color:var(--muted);font-size:12px}
+.clock{padding:10px 14px;text-align:right;min-width:170px}
+.lbl{color:var(--muted);font-size:11px;letter-spacing:.04em}
+.big{font-family:var(--f-display);font-weight:600;font-size:38px;line-height:1;font-variant-numeric:tabular-nums;color:var(--fg)}
+.q{font-family:var(--f-display);font-size:20px;font-weight:600;color:var(--fire);font-variant-numeric:tabular-nums}
+.pill{display:inline-block;margin-top:6px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:500;border:1px solid currentColor}
+.dock{padding:10px 12px;display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow:auto}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-weight:500;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:7px;padding:6px 11px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button:disabled{opacity:.45;cursor:default}
+button.pri{border-color:var(--vent);color:var(--vent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--vent);outline-offset:2px}
+button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.seg{display:flex;gap:0}
+.seg button{border-radius:0;margin-left:-1px}
+.seg button:first-child{border-radius:7px 0 0 7px;margin-left:0}
+.seg button:last-child{border-radius:0 7px 7px 0}
+.spacer{flex:1}
+.grid{display:grid;grid-template-columns:minmax(220px,1fr) minmax(260px,1.3fr) minmax(220px,1fr);gap:16px;align-items:start}
+.grid>*{min-width:0}
+.sl{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+.sl .h{display:flex;justify-content:space-between;gap:8px}
+.sl b{font-variant-numeric:tabular-nums;font-weight:600}
+.sl.vent b{color:var(--vent)} .sl.fire b{color:var(--fire)}
+input[type=range]{width:100%;accent-color:var(--vent)}
+.sl.fire input{accent-color:var(--fire)}
+input[type=text],input[type=number],input[type=url],input[type=password],select{font:inherit;color:var(--fg);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:5px 8px;min-width:0}
+input[type=number]{width:72px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.row label{color:var(--muted);font-size:12px}
+.full{width:100%}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;margin:0}
+.stats div{border-top:1px solid var(--line);padding-top:4px}
+.stats dt{color:var(--muted);font-size:11px}
+.stats dd{margin:0;font-family:var(--f-display);font-size:21px;font-weight:600;font-variant-numeric:tabular-nums}
+.stats dd small{font-family:var(--f-body);font-size:11px;color:var(--muted);font-weight:400}
+#hrr{width:100%;height:96px;display:block}
+.cap{color:var(--muted);font-size:11px;margin-top:2px}
+.note{color:var(--muted);font-size:11px;margin:0;max-width:120ch}
+.legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+code,.mono{font-family:var(--f-mono);font-size:11.5px}
+.tbl{overflow:auto;max-height:190px;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:11.5px}
+th,td{padding:4px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:#141a21;color:var(--muted);font-weight:500}
+td:first-child,th:first-child{text-align:left}
+.st{font-size:12px;color:var(--muted)}
+.st.ok{color:var(--ok)} .st.bad{color:var(--bad)}
+.hint{color:var(--muted);font-size:11px;margin:4px 0 0}
+#csvModal{position:fixed;inset:0;background:rgba(5,7,9,.72);display:flex;align-items:center;justify-content:center;z-index:20;pointer-events:auto;
+  padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+#csvModal .box{background:#10151b;border:1px solid var(--line);border-radius:10px;padding:14px;width:min(900px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px}
+#csvText{width:100%;height:46vh;resize:vertical;font-family:var(--f-mono);font-size:11.5px;color:var(--fg);background:#0a0e13;border:1px solid var(--line);border-radius:6px;padding:8px;white-space:pre;overflow:auto}
+@media (max-width:760px){
+  .grid{grid-template-columns:1fr}
+  h1{font-size:21px}
+  .big{font-size:30px}
+  .clock{min-width:0;padding:8px 12px}
+  .brand{padding:8px 12px}
+  .sub{display:none}
+  .dock{max-height:56vh}
+}
+@media (max-width:420px){ .eyebrow{font-size:11px} .seg button{padding:6px 8px} }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Mô hình 3D đám cháy xe buýt điện trong hầm"></canvas>
+<div id="ui">
+  <header class="top">
+    <div class="brand">
+      <div class="eyebrow">QL1 · Hầm Hải Vân · dài 6,28 km</div>
+      <h1>Cháy xe buýt điện trong hầm</h1>
+      <div class="sub">Hiển thị đoạn 440 m quanh đám cháy. Gió dọc thổi theo chiều xe chạy (trái → phải). Kéo để xoay, cuộn hoặc chụm hai ngón để phóng to.</div>
+    </div>
+    <div class="clock">
+      <div class="lbl">Từ lúc pin quá nhiệt</div>
+      <div class="big" id="tClock">T+00:00</div>
+      <div class="q" id="qNow">0,0 MW</div>
+      <div class="pill" id="phase">—</div>
+    </div>
+  </header>
 
+  <section class="dock" aria-label="Điều khiển mô phỏng">
+    <div class="ctrls">
+      <button id="play" class="on">Tạm dừng</button>
+      <button id="reset">Chạy lại từ đầu</button>
+      <div class="seg" id="speed" role="group" aria-label="Tốc độ">
+        <button data-v="1">×1</button><button data-v="5" class="on">×5</button><button data-v="20">×20</button>
+      </div>
+      <div class="seg" id="views" role="group" aria-label="Góc nhìn">
+        <button data-v="cut" class="on">Mặt cắt</button><button data-v="driver">Thượng lưu</button><button data-v="down">Hạ lưu</button>
+      </div>
+      <span class="spacer"></span>
+      <div class="seg" id="tabs" role="tablist" aria-label="Bảng">
+        <button data-v="sim" class="on" role="tab">Mô phỏng</button><button data-v="data" role="tab">Dữ liệu &amp; Google Sheet</button>
+      </div>
+      <button id="toggle" aria-expanded="true">Thu gọn</button>
+    </div>
+
+    <div id="details">
+      <!-- ===== TAB: simulation ===== -->
+      <div class="grid" id="tabSim">
+        <div>
+          <div class="sl vent">
+            <div class="h"><label for="u">Vận tốc gió dọc u (quạt phản lực)</label><b id="uVal">2,0 m/s</b></div>
+            <input id="u" type="range" min="0" max="6" step="0.1" value="2">
+          </div>
+          <div class="sl fire">
+            <div class="h"><label for="qp">Công suất cháy đỉnh của xe buýt</label><b id="qpVal">30 MW</b></div>
+            <input id="qp" type="range" min="5" max="100" step="1" value="30">
+          </div>
+          <div class="row">
+            <label for="alpha">Tốc độ phát triển đám cháy α</label>
+            <select id="alpha">
+              <option value="0.01172">Trung bình · 0,0117 kW/s²</option>
+              <option value="0.04689">Nhanh · 0,0469 kW/s²</option>
+              <option value="0.1876" selected>Cực nhanh · 0,1876 kW/s²</option>
+            </select>
+          </div>
+          <div class="sl">
+            <div class="h"><label for="pre">Thời gian phản ứng trước khi rời xe</label><b id="preVal">32 s</b></div>
+            <input id="pre" type="range" min="10" max="240" step="1" value="32">
+          </div>
+          <div class="legend"><span><i style="background:var(--fire)"></i>Lửa</span><span><i style="background:#6b6b68"></i>Khói</span><span><i style="background:#3ddc84"></i>Cửa thoát hiểm</span><span><i style="background:#f2b544"></i>Hành khách</span></div>
+        </div>
+        <dl class="stats">
+          <div><dt>Vận tốc tới hạn V<sub>c</sub></dt><dd id="sVc">—</dd></div>
+          <div><dt>Khói lan ngược L<sub>b</sub></dt><dd id="sLb">—</dd></div>
+          <div><dt>Đầu khói phía thượng lưu</dt><dd id="sUp">—</dd></div>
+          <div><dt>Đầu khói phía hạ lưu</dt><dd id="sDown">—</dd></div>
+          <div><dt>Trạng thái khói thượng lưu</dt><dd id="sState" style="font-size:16px">—</dd></div>
+          <div><dt>Hành khách đã ra khỏi xe</dt><dd id="sPax">—</dd></div>
+        </dl>
+        <div>
+          <canvas id="hrr" aria-label="Đường cong công suất cháy theo thời gian"></canvas>
+          <div class="cap">Đường cong HRR dạng t²: pin quá nhiệt từ giây 20, xả khí đến giây 90, tăng theo α, cháy ổn định đến phút 25, sau đó suy giảm với τ = 600 s.</div>
+        </div>
+      </div>
+
+      <!-- ===== TAB: data ===== -->
+      <div class="grid" id="tabData" hidden>
+        <div>
+          <h2>Lần chạy hiện tại</h2>
+          <div class="row"><span class="mono" id="runId">—</span><span class="st" id="runInfo"></span></div>
+          <div class="row">
+            <label for="label">Nhãn</label><input id="label" type="text" placeholder="vd. KB1-u2-Q30" style="flex:1">
+            <label for="logDt">Bước ghi</label>
+            <select id="logDt"><option value="1">1 s</option><option value="5" selected>5 s</option><option value="10">10 s</option></select>
+          </div>
+          <div class="row">
+            <button id="fastRun" class="pri">Chạy nhanh trọn 45 phút</button>
+            <button id="csvTsCur">CSV chuỗi thời gian</button>
+            <button id="csvSumCur">CSV tóm tắt</button>
+            <button id="sendCur">Gửi lên Sheet</button>
+          </div>
+          <p class="hint">Chạy nhanh tính toàn bộ 45 phút với thông số hiện tại, không phụ thuộc hình ảnh, nên kết quả lặp lại được. Lần chạy trực tiếp mà bạn đổi u hoặc Q giữa chừng sẽ bị đánh dấu <code>params_changed = 1</code>.</p>
+
+          <h2 style="margin-top:12px">Quét tham số</h2>
+          <div class="row">
+            <label>u (m/s) từ</label><input id="swU0" type="number" value="0" step="0.1" min="0" max="10">
+            <label>đến</label><input id="swU1" type="number" value="5" step="0.1" min="0" max="10">
+            <label>bước</label><input id="swUd" type="number" value="0.5" step="0.1" min="0.05" max="5">
+          </div>
+          <div class="row"><label for="swQ">Q đỉnh (MW)</label><input id="swQ" type="text" value="10, 20, 30, 50, 100" style="flex:1"></div>
+          <div class="row">
+            <label><input id="swTs" type="checkbox"> kèm chuỗi thời gian</label>
+            <button id="sweepRun" class="pri">Chạy quét</button>
+            <span class="st" id="sweepInfo"></span>
+          </div>
+          <div class="row">
+            <button id="csvSweep" disabled>CSV kết quả quét</button>
+            <button id="csvSweepTs" disabled>CSV chuỗi thời gian quét</button>
+            <button id="sendSweep" disabled>Gửi kết quả quét lên Sheet</button>
+          </div>
+        </div>
+
+        <div>
+          <h2>Các lần chạy trong phiên</h2>
+          <div class="tbl">
+            <table>
+              <thead><tr><th>Mã</th><th>u</th><th>Q</th><th>L<sub>b</sub> m</th><th>Lan ngược max</th><th>ASET cửa 1</th><th>RSET</th><th>Biên an toàn</th></tr></thead>
+              <tbody id="histBody"><tr><td colspan="8" style="text-align:left;color:var(--muted)">Chưa có lần chạy nào hoàn tất. Bấm “Chạy nhanh trọn 45 phút” để tạo lần chạy đầu tiên.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="csvSumAll">CSV tóm tắt tất cả</button>
+            <button id="csvTsAll">CSV chuỗi thời gian tất cả</button>
+            <button id="sendAll">Gửi tất cả lên Sheet</button>
+            <button id="clearHist">Xóa danh sách</button>
+          </div>
+          <p class="hint">ASET: thời điểm khói lan ngược tới cửa thoát hiểm 1 (cách đám cháy 116,5 m về thượng lưu). RSET: thời điểm hành khách cuối cùng tới cửa đó. Biên an toàn = ASET − RSET; để trống nghĩa là khói không tới cửa trong 45 phút.</p>
+        </div>
+
+        <div>
+          <h2>Google Sheet</h2>
+          <div class="row"><input id="gsUrl" class="full" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+          <div class="row">
+            <input id="gsKey" type="password" placeholder="Mã khóa (nếu có đặt)" autocomplete="off" style="flex:1">
+            <button id="gsSave" class="pri">Lưu và kiểm tra</button>
+          </div>
+          <div class="row"><span class="st" id="gsStatus">Chưa kết nối</span></div>
+          <div class="row"><label><input id="gsAuto" type="checkbox"> Tự gửi khi một lần chạy hoàn tất</label></div>
+          <div class="row">
+            <label for="sep">Định dạng CSV</label>
+            <select id="sep">
+              <option value=",">Dấu phẩy, số thập phân dấu chấm (R, Python, Origin)</option>
+              <option value=";">Chấm phẩy, số thập phân dấu phẩy (Excel tiếng Việt)</option>
+            </select>
+          </div>
+          <div class="row">
+            <button id="gsRuns">Tải CSV Runs từ Sheet</button>
+            <button id="gsTs">Tải CSV TimeSeries từ Sheet</button>
+          </div>
+          <p class="hint">Dán URL Web App sau khi triển khai <code>Code.gs</code> (xem README). Địa chỉ và mã khóa chỉ lưu trong trình duyệt này.</p>
+        </div>
+      </div>
+    </div>
+    <p class="note" id="note">V<sub>c</sub> và L<sub>b</sub> tính theo tương quan Li, Lei &amp; Ingason (2010) với chiều cao hầm H = 7,6 m. Đây là mô hình bán thực nghiệm kết hợp hạt minh họa, không thay thế tính toán CFD (FDS) hay kịch bản cháy thiết kế của công trình.</p>
+  </section>
+</div>
+
+<div id="csvModal" hidden role="dialog" aria-modal="true" aria-labelledby="csvTitle">
+  <div class="box">
+    <div class="row" style="margin:0"><h2 id="csvTitle" style="margin:0">CSV</h2><span class="spacer"></span><span class="st" id="csvMeta"></span></div>
+    <textarea id="csvText" readonly spellcheck="false"></textarea>
+    <div class="row" style="margin:0">
+      <button id="csvDl" class="pri">Tải tệp .csv</button>
+      <button id="csvCopy">Sao chép toàn bộ</button>
+      <span class="st" id="csvMsg"></span>
+      <span class="spacer"></span>
+      <button id="csvClose">Đóng</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ================= CẤU HÌNH GOOGLE SHEET =================
+   Dán URL Web App (kết thúc bằng /exec) vào GS_URL bên dưới.
+   Nếu trong Code.gs có đặt SHARED_KEY thì dán cùng mã đó vào GS_KEY.
+   Người dùng vẫn đổi được URL trong tab "Dữ liệu & Google Sheet";
+   giá trị đã lưu trong trình duyệt được ưu tiên hơn giá trị ở đây. */
+const GS_URL = 'https://script.google.com/macros/s/AKfycbw1ZQol3vvtYl4_eBKTYA0FJjDkgLRl2FM2lolhv-2MmJeatNwmJh2zmFHpicOwl9rD/exec';
+const GS_KEY = '';
+/* ========================================================= */
+// ==== MODEL-START ====  (pure model: no DOM, no Three.js; deterministic)
+const APP_VERSION='1.1.0';
+const GEOM={H:7.6,FX:-3.5,EXIT_UP:-120,EXIT_DN:100,N_PAX:12,BUS_Z:1.875};
+const DEF={u:2,Qpeak:30,alpha:0.1876,tOff:20,T0:90,T1:1500,tau:600,Q0:0.35,premove:32,paxGap:3.2,duration:2700,logDt:5};
+const UP_ST=[['up_25m',25],['up_50m',50],['up_100m',100],['up_exit1',GEOM.FX-GEOM.EXIT_UP],['up_200m',200]];
+const DN_ST=[['dn_50m',50],['dn_exit2',GEOM.EXIT_DN-GEOM.FX],['dn_200m',200],['dn_500m',500],['dn_1000m',1000]];
+const G=9.81, DT_MODEL=0.25;
+
+// heat release rate (MW). alpha in kW/s^2
+function hrrAt(t,p){
+  if(t<p.tOff)return 0;
+  if(t<p.T0)return p.Q0*(t-p.tOff)/(p.T0-p.tOff);
+  const a=p.alpha/1000,tg=t-p.T0,q=Math.min(p.Q0+a*tg*tg,p.Qpeak);
+  if(t<p.T1)return q;
+  const qT1=Math.min(p.Qpeak,p.Q0+a*(p.T1-p.T0)*(p.T1-p.T0));
+  return qT1*Math.exp(-(t-p.T1)/p.tau);
+}
+// Li, Lei & Ingason (2010): critical velocity and back-layering length
+function smokeModel(Qmw,u,H){
+  const Qk=Math.max(Qmw,0.01)*1000;
+  const Qs=Qk/(1.2*1.005*293*Math.sqrt(G)*Math.pow(H,2.5));
+  const Vcs=Qs<=0.15?0.81*Math.cbrt(Qs):0.43;
+  const Vc=Vcs*Math.sqrt(G*H);
+  const Vs=u/Math.sqrt(G*H);
+  let Lb;
+  if(u<=0.02)Lb=Infinity; else if(u>=Vc)Lb=0; else Lb=18.5*Math.log(Vcs/Vs)*H;
+  return {Vc,Lb,Qs,Vcs};
+}
+// propagation speed of smoke fronts (m/s), simplified
+function frontSpeeds(u,Vc){const r=Math.min(u/Vc,1);return {vDown:u+1.3*(1-r*0.6),vUp:0.25+1.25*(1-r)};}
+// 0 preheat, 1 off-gas, 2 growth, 3 steady, 4 decay
+function phaseOf(t,p,Q){if(t<p.tOff)return 0;if(t<p.T0)return 1;if(t<p.T1)return Q<0.98*p.Qpeak?2:3;return 4;}
+let RUN_SEQ=0;
+function makeRunId(){const d=new Date(),z=n=>String(n).padStart(2,'0');
+  return 'HV-'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds())+'-'+Math.random().toString(36).slice(2,6).toUpperCase()+'-'+String(++RUN_SEQ).padStart(3,'0');}
+function createRun(params,mode,label){
+  const p=Object.assign({},DEF,params),pax=[];
+  for(let i=0;i<GEOM.N_PAX;i++)pax.push({start:p.premove+i*p.paxGap,door:i%2?2.8:-0.6,spd:1.0+((i*37)%10)/25,phase:0,x:0,z:0,tOut:null,tSafe:null});
+  return {id:makeRunId(),mode:mode||'live',label:label||'',created:new Date().toISOString(),p,t:0,up:0,down:0,E:0,Qmax:0,tQ98:null,
+    maxUp:0,tMaxUp:null,arr:{},pax,rows:[],nextLog:0,edited:false,done:false};
+}
+const r4=v=>Math.round(v*1e4)/1e4;
+function tsRow(R,Q){
+  const m=Q>0?smokeModel(Q,R.p.u,GEOM.H):null;
+  return {run_id:R.id,t_s:Math.round(R.t*100)/100,Q_MW:r4(Q),Q_star:m?r4(m.Qs):'',Vc_ms:m?r4(m.Vc):'',u_ms:R.p.u,
+    u_over_Vc:m?r4(R.p.u/m.Vc):'',Lb_m:m?(isFinite(m.Lb)?r4(m.Lb):'Inf'):'',
+    upstream_front_m:r4(R.up),downstream_front_m:r4(R.down),
+    pax_out:R.pax.filter(q=>q.phase>=1).length,pax_safe:R.pax.filter(q=>q.phase===3).length,phase:phaseOf(R.t,R.p,Q)};
+}
+function stepRun(R,dt){
+  if(R.done)return;
+  const p=R.p,t=R.t,Q=hrrAt(t,p);
+  if(t>=R.nextLog-1e-6){R.rows.push(tsRow(R,Q));R.nextLog+=p.logDt;}
+  if(t>=p.tOff){
+    const m=smokeModel(Q,p.u,GEOM.H),s=frontSpeeds(p.u,m.Vc);
+    R.down+=s.vDown*dt;
+    if(m.Lb>0){ if(R.up<m.Lb)R.up=Math.min(m.Lb,R.up+s.vUp*dt); else R.up=Math.max(m.Lb,R.up-Math.max(p.u,0.4)*dt); }
+    else R.up=Math.max(0,R.up-Math.max(p.u,0.4)*dt);
+  }
+  const tn=t+dt;
+  for(const [k,d] of UP_ST)if(R.arr[k]==null&&R.up>=d)R.arr[k]=tn;
+  for(const [k,d] of DN_ST)if(R.arr[k]==null&&R.down>=d)R.arr[k]=tn;
+  R.E+=Q*dt;
+  if(Q>R.Qmax)R.Qmax=Q;
+  if(R.tQ98==null&&Q>=0.98*p.Qpeak)R.tQ98=t;
+  if(R.up>R.maxUp){R.maxUp=R.up;R.tMaxUp=tn;}
+  for(const q of R.pax){
+    if(t<q.start)continue;
+    if(q.phase===0){q.phase=1;q.x=q.door;q.z=GEOM.BUS_Z+1.3;q.tOut=t;}
+    if(q.phase===1){q.z+=1.0*dt;if(q.z>=4.45){q.z=4.45;q.phase=2;}}
+    else if(q.phase===2){q.x-=q.spd*dt;if(q.x<=GEOM.EXIT_UP+0.5){q.phase=3;q.tSafe=tn;}}
+  }
+  R.t=tn;
+  if(R.t>=p.duration-1e-6){R.rows.push(tsRow(R,hrrAt(R.t,p)));R.done=true;}
+}
+function runFast(params,mode,label){const R=createRun(params,mode,label);while(!R.done)stepRun(R,DT_MODEL);return R;}
+function summaryOf(R){
+  const p=R.p,mp=smokeModel(Math.max(R.Qmax,0.01),p.u,GEOM.H);
+  const safe=R.pax.filter(q=>q.tSafe!=null).map(q=>q.tSafe);
+  const rsetLast=safe.length===GEOM.N_PAX?Math.max(...safe):null;
+  const aset=R.arr.up_exit1!=null?R.arr.up_exit1:null;
+  const s={run_id:R.id,created_at:R.created,mode:R.mode,label:R.label,params_changed:R.edited?1:0,complete:R.done?1:0,
+    u_ms:p.u,Qpeak_MW:p.Qpeak,alpha_kW_s2:p.alpha,t_offgas_start_s:p.tOff,t_growth_start_s:p.T0,t_decay_start_s:p.T1,tau_decay_s:p.tau,
+    H_m:GEOM.H,premove_s:p.premove,pax_interval_s:p.paxGap,n_pax:GEOM.N_PAX,dist_fire_exit1_m:GEOM.FX-GEOM.EXIT_UP,dist_fire_exit2_m:GEOM.EXIT_DN-GEOM.FX,
+    duration_s:p.duration,log_dt_s:p.logDt,
+    Qmax_MW:r4(R.Qmax),t_reach_98pct_peak_s:R.tQ98,energy_GJ:r4(R.E/1000),Qstar_peak:r4(mp.Qs),Vc_peak_ms:r4(mp.Vc),
+    u_over_Vc_peak:r4(p.u/mp.Vc),Lb_peak_m:isFinite(mp.Lb)?r4(mp.Lb):'Inf',
+    max_upstream_m:r4(R.maxUp),t_max_upstream_s:R.tMaxUp,upstream_end_m:r4(R.up),downstream_end_m:r4(R.down)};
+  for(const [k] of UP_ST)s['t_smoke_'+k+'_s']=R.arr[k]!=null?R.arr[k]:'';
+  for(const [k] of DN_ST)s['t_smoke_'+k+'_s']=R.arr[k]!=null?R.arr[k]:'';
+  s.rset_first_s=safe.length?Math.min(...safe):'';
+  s.rset_last_s=rsetLast!=null?rsetLast:'';
+  s.aset_exit1_s=aset!=null?aset:'';
+  s.margin_exit1_s=(aset!=null&&rsetLast!=null)?r4(aset-rsetLast):'';
+  s.exit1_smoke_free_at_rset=rsetLast==null?'':(aset==null||aset>rsetLast?1:0);
+  s.n_rows=R.rows.length;
+  s.model='Li-Lei-Ingason 2010 + t2 HRR';
+  s.app_version=APP_VERSION;
+  return s;
+}
+// CSV helpers
+function csvCell(v,sep){
+  if(v==null)return '';
+  if(typeof v==='number'){if(!isFinite(v))return 'Inf';let s=String(v);if(sep===';')s=s.replace('.',',');return s;}
+  let s=String(v);
+  if(sep===';'&&/^-?\d+\.\d+$/.test(s))s=s.replace('.',',');
+  return /["\n\r,;]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+}
+function toCSV(objs,sep){
+  if(!objs.length)return '';
+  const cols=[];objs.forEach(o=>Object.keys(o).forEach(k=>{if(!cols.includes(k))cols.push(k);}));
+  const lines=[cols.join(sep)];
+  for(const o of objs)lines.push(cols.map(c=>csvCell(o[c],sep)).join(sep));
+  return lines.join('\r\n');
+}
+// ==== MODEL-END ====
+
+(function(){
+'use strict';
+const RC=5, YC=2.6, X0=-220, X1=220;
+const ceilY=z=>{const a=Math.min(Math.abs(z),4.98);return YC+Math.sqrt(RC*RC-a*a);};
+const FX=GEOM.FX, BUSZ=GEOM.BUS_Z, EXITS=[GEOM.EXIT_UP,GEOM.EXIT_DN];
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
+
+// ---------- state ----------
+const S={playing:true,speed:5,view:'cut',nextJet:200,run:null,history:[],sweep:[]};
+function uiParams(){return {u:+$('u').value,Qpeak:+$('qp').value,alpha:+$('alpha').value,premove:+$('pre').value,logDt:+$('logDt').value};}
+S.run=createRun(uiParams(),'live');
+
+// ---------- renderer ----------
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance',preserveDrawingBuffer:false});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#07090c');
+scene.fog=new THREE.FogExp2('#0b0d10',0.0105);
+const camera=new THREE.PerspectiveCamera(55,1,0.1,800);
+scene.add(new THREE.AmbientLight('#c9cfd6',0.55));
+scene.add(new THREE.HemisphereLight('#fff3dc','#2a2c30',0.45));
+const fireLight=new THREE.PointLight('#ff7a2a',0,110,2); fireLight.position.set(FX,4,BUSZ); scene.add(fireLight);
+const fireLight2=new THREE.PointLight('#ff9a40',0,60,2); fireLight2.position.set(FX+6,6.5,0); scene.add(fireLight2);
+
+// ---------- tunnel shell ----------
+function makeShell(side){
+  const prof=[];
+  for(let i=0;i<=6;i++)prof.push([side*5,i/6*YC]);
+  for(let i=1;i<=18;i++){const a=i/18*Math.PI/2;prof.push([side*5*Math.cos(a),YC+5*Math.sin(a)]);}
+  const segX=110,pos=[],col=[],idx=[],n=prof.length;
+  const cTile=new THREE.Color('#b7bab2'),cBase=new THREE.Color('#5d6058'),cCon=new THREE.Color('#41464d');
+  for(let j=0;j<=segX;j++){const x=X0+(X1-X0)*j/segX;
+    for(let i=0;i<n;i++){const z=prof[i][0],y=prof[i][1];pos.push(x,y,z);
+      const c=y<0.7?cBase:(y<3.4?cTile:cCon);col.push(c.r,c.g,c.b);}}
+  for(let j=0;j<segX;j++)for(let i=0;i<n-1;i++){const a=j*n+i,b=a+1,c=a+n,d=c+1;idx.push(a,c,b,b,c,d);}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  g.setIndex(idx);g.computeVertexNormals();
+  return new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,metalness:0,side:THREE.DoubleSide}));
+}
+const shellL=makeShell(-1),shellR=makeShell(1);scene.add(shellL,shellR);
+const road=new THREE.Mesh(new THREE.PlaneGeometry(X1-X0,8.4),new THREE.MeshStandardMaterial({color:'#2c2f34',roughness:1}));
+road.rotation.x=-Math.PI/2;road.position.y=0.01;scene.add(road);
+const swMat=new THREE.MeshStandardMaterial({color:'#7d8079',roughness:1});
+[-1,1].forEach(s=>{const m=new THREE.Mesh(new THREE.BoxGeometry(X1-X0,0.28,0.85),swMat);m.position.set(0,0.14,s*4.58);scene.add(m);});
+const lineMat=new THREE.MeshBasicMaterial({color:'#d9d6cc'});
+[-1,1].forEach(s=>{const m=new THREE.Mesh(new THREE.BoxGeometry(X1-X0,0.02,0.15),lineMat);m.position.set(0,0.02,s*3.85);scene.add(m);});
+const dashes=new THREE.InstancedMesh(new THREE.BoxGeometry(3,0.02,0.13),lineMat,Math.ceil((X1-X0)/9));
+{const m=new THREE.Matrix4();let k=0;for(let x=X0;x<X1;x+=9){m.makeTranslation(x,0.02,0);dashes.setMatrixAt(k++,m);}dashes.count=k;}
+scene.add(dashes);
+function lampRow(side){
+  const n=Math.ceil((X1-X0)/8),mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1.3,0.1,0.28),new THREE.MeshBasicMaterial({color:'#fff0d2'}),n);
+  const m=new THREE.Matrix4(),q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),side*0.6);
+  let k=0;for(let x=X0+4;x<X1;x+=8){m.compose(new THREE.Vector3(x,5.45,side*4.0),q,new THREE.Vector3(1,1,1));mesh.setMatrixAt(k++,m);}
+  mesh.count=k;scene.add(mesh);return mesh;
+}
+const lampsL=lampRow(-1);lampRow(1);
+const fans=[];const fanMat=new THREE.MeshStandardMaterial({color:'#9aa1a8',roughness:.5,metalness:.6});
+[-160,-60,60,160].forEach(x=>[-2.3,2.3].forEach(z=>{
+  const g=new THREE.Group();g.position.set(x,ceilY(z)-1.15,z);
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,4.6,20,1,true),fanMat);body.rotation.z=Math.PI/2;g.add(body);
+  const hub=new THREE.Group();hub.position.x=2.0;
+  for(let i=0;i<3;i++){const b=new THREE.Mesh(new THREE.BoxGeometry(0.05,1.05,0.18),new THREE.MeshStandardMaterial({color:'#2d3136'}));b.rotation.x=i*Math.PI/3*2;hub.add(b);}
+  g.add(hub);fans.push(hub);
+  const hang=new THREE.Mesh(new THREE.BoxGeometry(3,0.5,0.1),fanMat);hang.position.y=0.75;g.add(hang);
+  scene.add(g);
+}));
+const exitMat=new THREE.MeshBasicMaterial({color:'#2fbf6e'}),signMat=new THREE.MeshBasicMaterial({color:'#3ddc84'});
+EXITS.forEach(x=>{
+  const d=new THREE.Mesh(new THREE.BoxGeometry(2.0,2.4,0.08),exitMat);d.position.set(x,1.48,4.96);scene.add(d);
+  const s=new THREE.Mesh(new THREE.BoxGeometry(1.4,0.45,0.08),signMat);s.position.set(x,3.05,4.94);scene.add(s);
+});
+{const m=new THREE.Matrix4(),n=Math.ceil((X1-X0)/50);const im=new THREE.InstancedMesh(new THREE.BoxGeometry(0.6,0.25,0.06),signMat,n);let k=0;
+ for(let x=X0+25;x<X1;x+=50){m.makeTranslation(x,1.1,4.96);im.setMatrixAt(k++,m);}im.count=k;scene.add(im);}
+
+// ---------- queued vehicles ----------
+const tail=new THREE.MeshBasicMaterial({color:'#ff2a1a'});
+function car(color){const g=new THREE.Group();const m=new THREE.MeshStandardMaterial({color,roughness:.45,metalness:.3});
+  const b=new THREE.Mesh(new THREE.BoxGeometry(4.4,0.9,1.8),m);b.position.y=0.72;g.add(b);
+  const c=new THREE.Mesh(new THREE.BoxGeometry(2.3,0.7,1.6),new THREE.MeshStandardMaterial({color:'#1d242b',roughness:.2}));c.position.set(-0.2,1.5,0);g.add(c);
+  [-0.65,0.65].forEach(z=>{const t=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.18,0.35),tail);t.position.set(-2.22,0.9,z);g.add(t);});
+  const w=new THREE.Mesh(new THREE.BoxGeometry(4.0,0.5,1.9),new THREE.MeshStandardMaterial({color:'#111'}));w.position.y=0.3;g.add(w);return {g,len:4.4};}
+function truck(color){const g=new THREE.Group();
+  const box=new THREE.Mesh(new THREE.BoxGeometry(7,2.8,2.45),new THREE.MeshStandardMaterial({color,roughness:.8}));box.position.set(-1.2,2.0,0);g.add(box);
+  const cab=new THREE.Mesh(new THREE.BoxGeometry(2.2,2.5,2.4),new THREE.MeshStandardMaterial({color:'#c9ccd0',roughness:.5}));cab.position.set(3.5,1.75,0);g.add(cab);
+  [-1,1].forEach(z=>{const t=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.2,0.3),tail);t.position.set(-4.72,1.0,z);g.add(t);});
+  const w=new THREE.Mesh(new THREE.BoxGeometry(9,0.7,2.3),new THREE.MeshStandardMaterial({color:'#111'}));w.position.set(-0.2,0.38,0);g.add(w);return {g,len:9.2};}
+const palette=['#8b1e1e','#d8d8d4','#2b4a6f','#4b4f55','#a87b2a','#1c1c1c','#e3e1da'];
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return (seed-1)/2147483646;};
+[[-1.875,-9],[BUSZ,-14]].forEach(([z,xs])=>{let x=xs;for(let i=0;i<9;i++){const v=rnd()<0.25?truck(palette[(i*3)%7]):car(palette[Math.floor(rnd()*7)]);
+  x-=v.len/2;v.g.position.set(x,0,z);scene.add(v.g);x-=v.len/2+2.2+rnd()*1.5;}});
+
+// ---------- electric bus ----------
+const bus=new THREE.Group();bus.position.set(0,0,BUSZ);scene.add(bus);
+const BUS_WHITE=new THREE.Color('#e7eae5'),CHAR=new THREE.Color('#191715');
+const bodyMat=new THREE.MeshStandardMaterial({color:BUS_WHITE.clone(),roughness:.55,metalness:.1});
+const body=new THREE.Mesh(new THREE.BoxGeometry(12,2.75,2.5),bodyMat);body.position.y=1.82;bus.add(body);
+const bandMat=new THREE.MeshStandardMaterial({color:'#1f8a7a',roughness:.6});
+const band=new THREE.Mesh(new THREE.BoxGeometry(12.02,0.28,2.52),bandMat);band.position.y=0.95;bus.add(band);
+const wins=[];
+for(let i=0;i<6;i++){const m=new THREE.MeshStandardMaterial({color:'#17212a',roughness:.15,metalness:.3,emissive:new THREE.Color('#000')});
+  const w=new THREE.Mesh(new THREE.BoxGeometry(1.75,1.05,2.54),m);w.position.set(-5.0+i*1.95,2.3,0);bus.add(w);wins.push(m);}
+const wsMat=new THREE.MeshStandardMaterial({color:'#17212a',roughness:.15,emissive:new THREE.Color('#000')});
+const ws=new THREE.Mesh(new THREE.BoxGeometry(0.06,1.7,2.3),wsMat);ws.position.set(6.01,2.05,0);bus.add(ws);
+const batMats=[];
+[-4.1,-1.2,1.7].forEach(x=>{const m=new THREE.MeshStandardMaterial({color:'#6f7780',roughness:.6,emissive:new THREE.Color('#000')});
+  const b=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.38,2.0),m);b.position.set(x,3.39,0);bus.add(b);batMats.push(m);});
+[-4.2,4.2].forEach(x=>[-1.12,1.12].forEach(z=>{const w=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,0.32,16),new THREE.MeshStandardMaterial({color:'#121212'}));w.rotation.x=Math.PI/2;w.position.set(x,0.5,z);bus.add(w);}));
+
+// ---------- passengers (visual) ----------
+const paxMat=new THREE.MeshStandardMaterial({color:'#f2b544',roughness:.7,emissive:new THREE.Color('#3a2600')});
+const paxMesh=[];
+for(let i=0;i<GEOM.N_PAX;i++){const g=new THREE.Group();
+  const b=new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.24,1.15,8),paxMat);b.position.y=0.58;g.add(b);
+  const h=new THREE.Mesh(new THREE.SphereGeometry(0.15,10,8),new THREE.MeshStandardMaterial({color:'#c99b78'}));h.position.y=1.32;g.add(h);
+  g.visible=false;scene.add(g);paxMesh.push(g);}
+
+// ---------- particle systems ----------
+function spriteTex(){const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
+  const g=x.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(255,255,255,1)');g.addColorStop(.45,'rgba(255,255,255,.55)');g.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c);}
+const TEX=spriteTex();
+function pMat(additive){return new THREE.ShaderMaterial({
+  uniforms:{map:{value:TEX},uScale:{value:500}},transparent:true,depthWrite:false,
+  blending:additive?THREE.AdditiveBlending:THREE.NormalBlending,
+  vertexShader:`attribute float size;attribute float alpha;attribute vec3 pcol;varying float vA;varying vec3 vC;uniform float uScale;
+   void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_PointSize=min(size*uScale/max(-mv.z,0.1),900.0);gl_Position=projectionMatrix*mv;vA=alpha;vC=pcol;}`,
+  fragmentShader:`uniform sampler2D map;varying float vA;varying vec3 vC;void main(){vec4 t=texture2D(map,gl_PointCoord);gl_FragColor=vec4(vC,vA*t.a);}`});}
+function pSystem(N,additive){
+  const g=new THREE.BufferGeometry();
+  const P=new Float32Array(N*3),C=new Float32Array(N*3),Z=new Float32Array(N),A=new Float32Array(N);
+  g.setAttribute('position',new THREE.BufferAttribute(P,3));g.setAttribute('pcol',new THREE.BufferAttribute(C,3));
+  g.setAttribute('size',new THREE.BufferAttribute(Z,1));g.setAttribute('alpha',new THREE.BufferAttribute(A,1));
+  const mat=pMat(additive);const pts=new THREE.Points(g,mat);pts.frustumCulled=false;scene.add(pts);
+  return {N,g,P,C,Z,A,mat,pts,on:new Uint8Array(N),age:new Float32Array(N),v:new Float32Array(N*3),life:new Float32Array(N),
+    r:new Float32Array(N),zt:new Float32Array(N),dir:new Int8Array(N),ph:new Uint8Array(N),dark:new Float32Array(N),s0:new Float32Array(N),head:0};
+}
+const SM=pSystem(4200,false);SM.pts.renderOrder=1;
+const FI=pSystem(1100,true);FI.pts.renderOrder=2;
+
+// ---------- smoke particles (driven by model state) ----------
+const smokeGrey=[0.15,0.145,0.14],offGas=[0.8,0.8,0.78];
+function spawnSmoke(n,Q,m,t,p){
+  const u=p.u,upFrac=m.Lb>0?Math.min(0.5,Math.max(0.06,0.5*(1-u/m.Vc))):0,off=t<p.T0;
+  for(let k=0;k<n;k++){const i=SM.head;SM.head=(SM.head+1)%SM.N;
+    SM.on[i]=1;SM.age[i]=0;SM.ph[i]=0;
+    const spanX=off?2:Math.min(10,2+Q*0.35);
+    SM.P[i*3]=FX+(Math.random()-0.3)*spanX;SM.P[i*3+1]=off?3.6:2.5+Math.random()*1.2;SM.P[i*3+2]=BUSZ+(Math.random()-0.5)*2.2;
+    SM.v[i*3+1]=off?0.9+Math.random()*0.6:2.5+Math.min(Q,40)*0.08+Math.random();
+    SM.dir[i]=Math.random()<upFrac?-1:1;SM.r[i]=Math.random();SM.zt[i]=(Math.random()*2-1)*4.2;
+    SM.dark[i]=off?0:1;SM.s0[i]=off?1.6+Math.random():2.4+Math.random()*1.8+Math.min(Q,40)*0.03;
+    SM.life[i]=off?0.13+Math.random()*0.08:0.2+Math.random()*0.18;}}
+function stepSmoke(dt,m,R){
+  const u=R.p.u,s=frontSpeeds(u,m.Vc),vDown=s.vDown,vUp=s.vUp,LbEff=Math.min(m.Lb,R.up);
+  for(let i=0;i<SM.N;i++){if(!SM.on[i])continue;
+    const j=i*3;let x=SM.P[j],y=SM.P[j+1],z=SM.P[j+2];SM.age[i]+=dt;
+    const d=x-FX;
+    const thick=d>=0?Math.min(6.6,1.1+d*(0.008+0.011*u)):0.6+0.9*SM.r[i];
+    const yT=ceilY(z)-0.35-SM.r[i]*thick;
+    if(SM.ph[i]===0){y+=SM.v[j+1]*dt;x+=u*0.55*dt;z+=(Math.random()-0.5)*dt*1.2;if(y>=yT)SM.ph[i]=1;}
+    else{
+      let vx;
+      if(SM.dir[i]<0){vx=(x>FX-LbEff)?-vUp*(0.8+0.4*SM.r[i]):Math.max(u,0.4)*0.8;}
+      else vx=vDown*(0.85+0.3*SM.r[i]);
+      x+=vx*dt;y+=(yT-y)*Math.min(1,dt*0.9);z+=(SM.zt[i]-z)*Math.min(1,dt*0.25);
+      if(SM.dir[i]<0&&x>FX+3)SM.dir[i]=1;
+    }
+    if(x>X1||x<X0){SM.on[i]=0;SM.A[i]=0;continue;}
+    SM.P[j]=x;SM.P[j+1]=y;SM.P[j+2]=z;}
+}
+function paintSmoke(Q){
+  const Qn=Math.min(Q/30,1.6);
+  for(let i=0;i<SM.N;i++){if(!SM.on[i]){SM.A[i]=0;continue;}
+    const j=i*3,dist=Math.abs(SM.P[j]-FX)+Math.abs(SM.P[j+1]-3)*0.5,glow=Qn*Math.exp(-dist/11)*0.95;
+    const base=SM.dark[i]?smokeGrey:offGas,sh=0.85+0.3*SM.r[i];
+    SM.C[j]=Math.min(1,base[0]*sh+glow*1.0);SM.C[j+1]=Math.min(1,base[1]*sh+glow*0.42);SM.C[j+2]=Math.min(1,base[2]*sh+glow*0.12);
+    const a=SM.age[i];SM.A[i]=SM.life[i]*Math.min(1,a/1.5);
+    SM.Z[i]=SM.s0[i]*(1+Math.min(a,60)*0.035);}
+  SM.g.attributes.position.needsUpdate=true;SM.g.attributes.pcol.needsUpdate=true;SM.g.attributes.alpha.needsUpdate=true;SM.g.attributes.size.needsUpdate=true;}
+
+// ---------- fire particles ----------
+function spawnFire(n,Q,burn,u){
+  const ext=Math.min(12,2.5+Q*0.25+burn*8),sc=Math.sqrt(Math.max(Q,0.5)/30);
+  for(let k=0;k<n;k++){const i=FI.head;FI.head=(FI.head+1)%FI.N;const j=i*3;
+    FI.on[i]=1;FI.age[i]=0;FI.life[i]=0.55+Math.random()*0.8;
+    const roof=Math.random()<0.45;
+    FI.P[j]=-6+Math.random()*ext;FI.P[j+1]=roof?3.6:0.6+Math.random()*2.9;FI.P[j+2]=BUSZ+(Math.random()-0.5)*(roof?2:2.7);
+    FI.v[j]=u*0.7+(Math.random()-0.5)*0.8;FI.v[j+1]=2.2+Math.random()*3.5*sc+sc;FI.v[j+2]=(Math.random()-0.5)*1.2;
+    FI.s0[i]=(0.9+Math.random()*1.4)*(0.6+sc*0.9);}}
+let flash=0;
+function jetBurst(){const bx=[-4.1,-1.2,1.7][Math.floor(Math.random()*3)],side=Math.random()<0.5?-1:1;
+  for(let k=0;k<90;k++){const i=FI.head;FI.head=(FI.head+1)%FI.N;const j=i*3;
+    FI.on[i]=1;FI.age[i]=0;FI.life[i]=0.35+Math.random()*0.4;
+    FI.P[j]=bx+(Math.random()-0.5)*2;FI.P[j+1]=3.4;FI.P[j+2]=BUSZ+side*1.0;
+    FI.v[j]=(Math.random()-0.5)*3;FI.v[j+1]=1+Math.random()*3;FI.v[j+2]=side*(6+Math.random()*6);FI.s0[i]=0.7+Math.random()*0.8;}
+  flash=1;}
+function stepFire(dt,u){
+  for(let i=0;i<FI.N;i++){if(!FI.on[i]){FI.A[i]=0;continue;}
+    const j=i*3;FI.age[i]+=dt;const k=FI.age[i]/FI.life[i];
+    if(k>=1){FI.on[i]=0;FI.A[i]=0;continue;}
+    let x=FI.P[j]+FI.v[j]*dt,y=FI.P[j+1]+FI.v[j+1]*dt,z=FI.P[j+2]+FI.v[j+2]*dt;
+    const cy=ceilY(z)-0.3;if(y>cy){y=cy;FI.v[j+1]=0;FI.v[j]+=(u+1.5)*dt*3;}
+    if(Math.abs(z)>4.6)FI.v[j+2]*=-0.3;
+    FI.P[j]=x;FI.P[j+1]=y;FI.P[j+2]=z;
+    const gg=Math.max(0.12,0.9-k*0.95),b=Math.max(0.02,0.55-k*1.6);
+    FI.C[j]=1;FI.C[j+1]=gg;FI.C[j+2]=b;
+    FI.A[i]=(k<0.15?k/0.15:1-(k-0.15)/0.85)*0.55;FI.Z[i]=FI.s0[i]*(1+k*1.2);}
+  FI.g.attributes.position.needsUpdate=true;FI.g.attributes.pcol.needsUpdate=true;FI.g.attributes.alpha.needsUpdate=true;FI.g.attributes.size.needsUpdate=true;}
+
+// ---------- live step: model + particles ----------
+let smokeAcc=0;
+function liveStep(dt){
+  const R=S.run,p=R.p,t=R.t,Q=hrrAt(t,p),m=smokeModel(Q,p.u,GEOM.H);
+  if(t>=p.tOff){const rate=t<p.T0?6:4+Q*2.3;smokeAcc+=rate*dt;const n=Math.floor(smokeAcc);smokeAcc-=n;if(n>0)spawnSmoke(n,Q,m,t,p);}
+  stepRun(R,dt);
+  stepSmoke(dt,m,R);
+  if(R.done)onRunComplete(R);
+}
+function clearParticles(){smokeAcc=0;SM.on.fill(0);SM.A.fill(0);FI.on.fill(0);FI.A.fill(0);}
+function resetLive(){
+  S.run=createRun(uiParams(),'live',$('label').value.trim());S.nextJet=200;clearParticles();
+  bodyMat.color.copy(BUS_WHITE);if(!S.playing)togglePlay();updateUI();
+}
+
+// ---------- camera ----------
+const cam={tx:0,ty:3.5,tz:0,r:46,yaw:-2.56,pitch:0.27};const goal={...cam};
+const VIEWS={cut:{tx:-4,ty:3.4,tz:0,r:52,yaw:-2.5,pitch:0.28},driver:{tx:10,ty:2.6,tz:0.5,r:72,yaw:-1.61,pitch:-0.005},down:{tx:0,ty:3.2,tz:1,r:62,yaw:1.6,pitch:0.02}};
+function setView(v){S.view=v;Object.assign(goal,VIEWS[v]);shellL.visible=(v!=='cut');lampsL.visible=(v!=='cut');
+  document.querySelectorAll('#views button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));}
+let drag=null;const ptrs=new Map();let pinch0=0;
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===2){const a=[...ptrs.values()];pinch0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);}drag={x:e.clientX,y:e.clientY};});
+canvas.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===2){const a=[...ptrs.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);if(pinch0>0){goal.r=Math.min(140,Math.max(4,goal.r*pinch0/d));}pinch0=d;return;}
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
+  goal.yaw-=dx*0.006;goal.pitch=Math.min(1.35,Math.max(-0.6,goal.pitch+dy*0.005));});
+const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size===0)drag=null;pinch0=0;};
+canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+canvas.addEventListener('wheel',e=>{e.preventDefault();goal.r=Math.min(140,Math.max(4,goal.r*(1+Math.sign(e.deltaY)*0.08)));},{passive:false});
+function updateCamera(dt){const k=Math.min(1,dt*4);for(const key in goal)cam[key]+=(goal[key]-cam[key])*k;
+  const cp=Math.cos(cam.pitch);camera.position.set(cam.tx+cam.r*cp*Math.sin(cam.yaw),cam.ty+cam.r*Math.sin(cam.pitch),cam.tz+cam.r*cp*Math.cos(cam.yaw));
+  camera.lookAt(cam.tx,cam.ty,cam.tz);}
+
+// ---------- UI: simulation tab ----------
+const fmt=(v,d=1)=>v.toFixed(d).replace('.',',');
+const css=getComputedStyle(document.documentElement);
+const C={};['fire','muted','line','fg','ok','bad','vent'].forEach(k=>C[k]=css.getPropertyValue('--'+k).trim());
+function togglePlay(){S.playing=!S.playing;$('play').textContent=S.playing?'Tạm dừng':'Tiếp tục';$('play').classList.toggle('on',S.playing);}
+$('play').onclick=()=>{if(S.run.done){resetLive();return;}togglePlay();};
+$('reset').onclick=resetLive;
+document.querySelectorAll('#speed button').forEach(b=>b.onclick=()=>{S.speed=+b.dataset.v;document.querySelectorAll('#speed button').forEach(x=>x.classList.toggle('on',x===b));});
+document.querySelectorAll('#views button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  const v=b.dataset.v;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  $('tabSim').hidden=v!=='sim';$('tabData').hidden=v!=='data';
+  if($('details').hidden)$('toggle').click();
+  if(v==='sim')drawChart();
+});
+$('u').oninput=e=>{const v=+e.target.value;$('uVal').textContent=fmt(v)+' m/s';if(S.run.t>0&&!S.run.done&&v!==S.run.p.u)S.run.edited=true;S.run.p.u=v;};
+$('qp').oninput=e=>{const v=+e.target.value;$('qpVal').textContent=v+' MW';if(S.run.t>0&&!S.run.done&&v!==S.run.p.Qpeak)S.run.edited=true;S.run.p.Qpeak=v;drawChart();};
+$('pre').oninput=e=>{$('preVal').textContent=e.target.value+' s';};
+$('pre').onchange=resetLive;
+$('alpha').onchange=resetLive;
+$('logDt').onchange=resetLive;
+$('toggle').onclick=()=>{const d=$('details'),n=$('note'),hide=!d.hidden;d.hidden=hide;n.hidden=hide;$('toggle').textContent=hide?'Mở rộng':'Thu gọn';$('toggle').setAttribute('aria-expanded',String(!hide));};
+if(window.matchMedia('(max-width:760px)').matches){$('details').hidden=true;$('note').hidden=true;$('toggle').textContent='Mở rộng';$('toggle').setAttribute('aria-expanded','false');}
+
+const hc=$('hrr'),hx=hc.getContext('2d');
+function drawChart(){const w=hc.clientWidth,h=hc.clientHeight;if(!w)return;const dpr=window.devicePixelRatio||1;
+  if(hc.width!==Math.round(w*dpr)){hc.width=Math.round(w*dpr);hc.height=Math.round(h*dpr);}
+  const p=S.run.p,TM=p.duration;
+  hx.setTransform(dpr,0,0,dpr,0,0);hx.clearRect(0,0,w,h);
+  const L=30,R=6,T=8,B=16,ym=Math.max(10,Math.ceil(p.Qpeak*1.15/10)*10);
+  const X=t=>L+(w-L-R)*t/TM,Y=q=>T+(h-T-B)*(1-q/ym);
+  hx.font='10px "Be Vietnam Pro",system-ui,sans-serif';hx.fillStyle=C.muted;hx.strokeStyle=C.line;hx.lineWidth=1;
+  [0,ym/2,ym].forEach(q=>{hx.beginPath();hx.moveTo(L,Y(q)+.5);hx.lineTo(w-R,Y(q)+.5);hx.stroke();hx.textAlign='right';hx.fillText(q+'',L-4,Y(q)+3);});
+  hx.textAlign='center';[0,15,30,45].forEach(m=>hx.fillText(m===45?'45 phút':m+'',Math.min(X(m*60),w-22),h-3));
+  const path=()=>{hx.beginPath();for(let i=0;i<=200;i++){const t=TM*i/200,q=hrrAt(t,p);i?hx.lineTo(X(t),Y(q)):hx.moveTo(X(t),Y(q));}};
+  path();hx.lineTo(X(TM),Y(0));hx.lineTo(X(0),Y(0));hx.closePath();hx.fillStyle='rgba(255,138,61,.16)';hx.fill();
+  path();hx.strokeStyle=C.fire;hx.lineWidth=1.6;hx.stroke();
+  const tx=X(Math.min(S.run.t,TM));hx.strokeStyle=C.fg;hx.lineWidth=1;hx.beginPath();hx.moveTo(tx+.5,T);hx.lineTo(tx+.5,h-B);hx.stroke();
+  hx.fillStyle=C.fire;hx.beginPath();hx.arc(tx,Y(hrrAt(S.run.t,p)),3.2,0,7);hx.fill();
+  hx.fillStyle=C.muted;hx.textAlign='left';hx.fillText('MW',2,h-3);}
+
+function updateUI(){const R=S.run,p=R.p,t=R.t,Q=hrrAt(t,p),m=smokeModel(Q,p.u,GEOM.H);
+  const mm=Math.floor(t/60),ss=Math.floor(t%60);$('tClock').textContent='T+'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0');
+  $('qNow').textContent=fmt(Q)+' MW';
+  const ph=phaseOf(t,p,Q);
+  const PH=[['Pin bắt đầu quá nhiệt',C.muted],['Pin xả khí, khói trắng: thời điểm thoát nạn',C.vent],['Cháy lan nhanh toàn xe',C.fire],['Cháy ổn định ở công suất đỉnh',C.bad],['Cháy suy giảm, pin có thể bùng lại',C.fire]];
+  const pe=$('phase');pe.textContent=R.done?'Đã chạy hết 45 phút':PH[ph][0];pe.style.color=R.done?C.muted:PH[ph][1];
+  $('sVc').innerHTML=fmt(m.Vc)+' <small>m/s</small>';
+  const sLb=$('sLb'),sSt=$('sState');
+  if(t<p.tOff){sLb.innerHTML='—';sSt.textContent='Chưa có khói';sSt.style.color=C.muted;}
+  else if(m.Lb===0){sLb.innerHTML='0 <small>m</small>';sSt.textContent='Không lan ngược';sSt.style.color=C.ok;}
+  else if(!isFinite(m.Lb)){sLb.innerHTML='∞ <small>không gió</small>';sSt.textContent='Lan cả hai phía';sSt.style.color=C.bad;}
+  else{sLb.innerHTML=Math.round(m.Lb)+' <small>m</small>';sSt.textContent='Khói lan ngược';sSt.style.color=C.bad;}
+  $('sUp').innerHTML=Math.round(R.up)+' <small>m</small>';
+  $('sDown').innerHTML=(R.down>=1000?fmt(R.down/1000,2)+' <small>km</small>':Math.round(R.down)+' <small>m</small>');
+  const out=R.pax.filter(q=>q.phase>=1).length,safe=R.pax.filter(q=>q.phase===3).length;
+  $('sPax').innerHTML=out+'/'+GEOM.N_PAX+' <small>'+safe+' tới cửa thoát hiểm</small>';
+  $('runId').textContent=R.id;
+  $('runInfo').textContent=R.rows.length+' dòng'+(R.edited?' · đã đổi thông số giữa chừng':'')+(R.done?' · hoàn tất':'');
+  if(!$('tabSim').hidden)drawChart();}
+
+// ---------- visuals tied to state ----------
+const glowC=new THREE.Color('#ff6a1a');
+function updateVisuals(rdt){
+  const R=S.run,p=R.p,t=R.t,Q=hrrAt(t,p),burn=Math.min(1,Math.max(0,(t-p.T0)/700)),Qn=Math.min(Q/30,1.6);
+  bodyMat.color.copy(BUS_WHITE).lerp(CHAR,Math.pow(burn,0.7));bandMat.color.set('#1f8a7a').lerp(CHAR,burn);
+  const now=performance.now(),fl=0.75+0.25*Math.sin(now*0.023)*Math.sin(now*0.011);
+  wins.forEach((m,i)=>{const th=0.05+i*0.07;const k=Math.max(0,Math.min(1,(burn-th)*4));m.emissive.copy(glowC).multiplyScalar(k*fl*(0.4+Qn*0.6)*(t<p.T1+900?1:0.5));});
+  wsMat.emissive.copy(glowC).multiplyScalar(Math.max(0,Math.min(1,(burn-0.45)*3))*fl*0.8);
+  batMats.forEach((m,i)=>{const k=t>p.tOff?Math.min(1,(t-p.tOff)/120)*(i===0?1:Math.max(0,Math.min(1,(burn-i*0.12)*4))):0;m.emissive.copy(glowC).multiplyScalar(k*0.6*fl);m.color.set('#6f7780').lerp(CHAR,burn);});
+  fireLight.intensity=(Q>0.2?Math.min(6,0.6+Q*0.16):0)*fl+flash*4;fireLight.position.x=FX+burn*3;
+  fireLight2.intensity=(Q>2?Math.min(3,Q*0.08):0)*fl;
+  flash=Math.max(0,flash-rdt*4);
+  if(t>=p.T0-10&&!R.done)spawnFire(Math.ceil((10+Q*9)*rdt*(0.6+Math.random()*0.8)),Q,burn,p.u);
+  stepFire(rdt,p.u);
+  fans.forEach(h=>h.rotation.x+=p.u*rdt*6);
+  R.pax.forEach((q,i)=>{const g=paxMesh[i];g.visible=q.phase>0&&q.phase<3;g.position.set(q.x,q.phase===2?0.28:0.02,q.z);g.rotation.y=q.phase===2?Math.PI:0;});
+  paintSmoke(Q);
+}
+
+// ---------- data: history, CSV, sheet ----------
+const sep=()=>$('sep').value;
+function addHistory(R){if(!S.history.includes(R))S.history.push(R);renderHistory();}
+function onRunComplete(R){
+  if(R._handled)return;R._handled=true;
+  if(S.playing)togglePlay();
+  addHistory(R);updateUI();
+  if($('gsAuto').checked&&gsCfg().url)sendRuns([R],true,'Lần chạy '+R.id);
+}
+function cellTime(v){return v===''||v==null?'—':String(Math.round(v));}
+function renderHistory(){
+  const tb=$('histBody');
+  if(!S.history.length){tb.innerHTML='<tr><td colspan="8" style="text-align:left;color:var(--muted)">Chưa có lần chạy nào hoàn tất. Bấm “Chạy nhanh trọn 45 phút” để tạo lần chạy đầu tiên.</td></tr>';return;}
+  tb.innerHTML=S.history.slice().reverse().map(R=>{const s=summaryOf(R);
+    const mg=s.margin_exit1_s===''?(s.aset_exit1_s===''?'không tới':'—'):Math.round(s.margin_exit1_s)+' s';
+    const col=s.exit1_smoke_free_at_rset===0?'var(--bad)':'var(--ok)';
+    return `<tr><td class="mono" title="${s.run_id}">${s.label?s.label+' · ':''}${s.run_id.slice(-11)}${s.params_changed?' *':''}</td><td>${fmt(s.u_ms)}</td><td>${s.Qpeak_MW}</td>`+
+      `<td>${s.Lb_peak_m==='Inf'?'∞':Math.round(s.Lb_peak_m)}</td><td>${Math.round(s.max_upstream_m)} m</td><td>${cellTime(s.aset_exit1_s)}</td><td>${cellTime(s.rset_last_s)}</td><td style="color:${col}">${mg}</td></tr>`;}).join('');
+}
+function stamp(){const d=new Date(),z=n=>String(n).padStart(2,'0');return d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'_'+z(d.getHours())+z(d.getMinutes());}
+let csvCur={name:'',text:''};
+function openCsv(name,text,title){
+  csvCur={name,text};
+  const lines=text.split('\r\n'),max=400;
+  $('csvTitle').textContent=title||name;
+  $('csvMeta').textContent=name+' · '+(lines.length-1)+' dòng dữ liệu'+(lines.length>max?' · xem trước '+max+' dòng đầu':'');
+  $('csvText').value=lines.slice(0,max).join('\n');$('csvMsg').textContent='';
+  $('csvModal').hidden=false;$('csvDl').focus();
+}
+$('csvClose').onclick=()=>{$('csvModal').hidden=true;};
+$('csvModal').addEventListener('click',e=>{if(e.target.id==='csvModal')$('csvModal').hidden=true;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('csvModal').hidden=true;});
+$('csvDl').onclick=()=>{
+  try{const blob=new Blob(['\uFEFF'+csvCur.text],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=csvCur.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    $('csvMsg').textContent='Đã tạo tệp '+csvCur.name+'. Nếu trình duyệt chặn tải về, dùng “Sao chép toàn bộ”.';}
+  catch(err){$('csvMsg').textContent='Không tải được: '+err.message;}
+};
+$('csvCopy').onclick=()=>{
+  const done=()=>{$('csvMsg').textContent='Đã sao chép '+csvCur.text.length.toLocaleString('vi-VN')+' ký tự.';};
+  try{navigator.clipboard.writeText(csvCur.text).then(done,()=>{$('csvText').value=csvCur.text;$('csvText').select();$('csvMsg').textContent='Đã chọn toàn bộ, nhấn Ctrl+C để sao chép.';});}
+  catch(e){$('csvText').value=csvCur.text;$('csvText').select();$('csvMsg').textContent='Đã chọn toàn bộ, nhấn Ctrl+C để sao chép.';}
+};
+const allRows=runs=>runs.flatMap(R=>R.rows);
+$('csvTsCur').onclick=()=>openCsv(S.run.id+'_timeseries.csv',toCSV(S.run.rows,sep()),'Chuỗi thời gian · '+S.run.id);
+$('csvSumCur').onclick=()=>openCsv(S.run.id+'_summary.csv',toCSV([summaryOf(S.run)],sep()),'Tóm tắt · '+S.run.id);
+$('csvSumAll').onclick=()=>{if(!S.history.length)return flash1('csvSumAll');openCsv('haivan_runs_'+stamp()+'.csv',toCSV(S.history.map(summaryOf),sep()),'Tóm tắt các lần chạy');};
+$('csvTsAll').onclick=()=>{if(!S.history.length)return flash1('csvTsAll');openCsv('haivan_timeseries_'+stamp()+'.csv',toCSV(allRows(S.history),sep()),'Chuỗi thời gian các lần chạy');};
+$('clearHist').onclick=()=>{S.history=[];renderHistory();};
+function flash1(id){const b=$(id),o=b.textContent;b.textContent='Chưa có dữ liệu';setTimeout(()=>b.textContent=o,1200);}
+$('fastRun').onclick=()=>{
+  const R=runFast(uiParams(),'fast',$('label').value.trim());addHistory(R);
+  $('runInfo').textContent='Đã thêm '+R.id+' ('+R.rows.length+' dòng) vào danh sách';
+  if($('gsAuto').checked&&gsCfg().url)sendRuns([R],true,'Lần chạy '+R.id);
+};
+$('sendCur').onclick=()=>{
+  const R=S.run;if(!R.done&&!confirmInline('sendCur','Lần chạy chưa xong. Bấm lần nữa để gửi phần đã có'))return;
+  sendRuns([R],true,'Lần chạy '+R.id);
+};
+$('sendAll').onclick=()=>{if(!S.history.length)return flash1('sendAll');sendRuns(S.history,true,S.history.length+' lần chạy');};
+const pending={};
+function confirmInline(id,msg){if(pending[id]){delete pending[id];return true;}pending[id]=1;const b=$(id),o=b.textContent;b.textContent=msg;setTimeout(()=>{b.textContent=o;delete pending[id];},3500);return false;}
+
+// sweep
+function parseList(s){return s.split(/[,;\s]+/).map(Number).filter(v=>isFinite(v)&&v>0&&v<=300);}
+$('sweepRun').onclick=()=>{
+  const u0=+$('swU0').value,u1=+$('swU1').value,ud=+$('swUd').value,Qs=parseList($('swQ').value);
+  if(!(ud>0)||u1<u0||!Qs.length){$('sweepInfo').textContent='Kiểm tra lại dải u và danh sách Q.';return;}
+  const us=[];for(let v=u0;v<=u1+1e-9;v+=ud)us.push(Math.round(v*1000)/1000);
+  if(us.length*Qs.length>2000){$('sweepInfo').textContent='Quá nhiều tổ hợp ('+us.length*Qs.length+'). Giới hạn 2000.';return;}
+  const base=uiParams(),tag='sweep-'+stamp(),keepTs=$('swTs').checked;S.sweep=[];
+  for(const Q of Qs)for(const u of us){const R=runFast(Object.assign({},base,{u,Qpeak:Q}),'sweep',tag);if(!keepTs)R.rows=[];S.sweep.push(R);}
+  $('sweepInfo').textContent=S.sweep.length+' lần chạy ('+us.length+' giá trị u × '+Qs.length+' giá trị Q)';
+  $('csvSweep').disabled=false;$('csvSweepTs').disabled=!keepTs;$('sendSweep').disabled=false;
+};
+$('csvSweep').onclick=()=>openCsv('haivan_sweep_'+stamp()+'.csv',toCSV(S.sweep.map(summaryOf),sep()),'Kết quả quét tham số');
+$('csvSweepTs').onclick=()=>openCsv('haivan_sweep_timeseries_'+stamp()+'.csv',toCSV(allRows(S.sweep),sep()),'Chuỗi thời gian quét tham số');
+$('sendSweep').onclick=()=>sendRuns(S.sweep,$('swTs').checked,'Quét '+S.sweep.length+' lần chạy');
+
+// Google Sheet client
+function gsCfg(){const c=store.get('hv_gs',null)||{};return {url:c.url||GS_URL,key:c.url?(c.key||''):GS_KEY,auto:!!c.auto};}
+function gsStatus(msg,cls){const e=$('gsStatus');e.textContent=msg;e.className='st'+(cls?' '+cls:'');}
+(function initGs(){const c=gsCfg();$('gsUrl').value=c.url||'';$('gsKey').value=c.key||'';$('gsAuto').checked=!!c.auto;$('sep').value=store.get('hv_sep',',');
+  if(c.url)pingSheet();})();
+$('gsAuto').onchange=()=>{const c=gsCfg();c.auto=$('gsAuto').checked;store.set('hv_gs',c);};
+$('sep').onchange=()=>store.set('hv_sep',$('sep').value);
+function gsUrl(params){const c=gsCfg();const u=new URL(c.url);Object.entries(Object.assign({key:c.key||''},params)).forEach(([k,v])=>u.searchParams.set(k,v));return u.toString();}
+async function gsGet(params){const r=await fetch(gsUrl(params),{method:'GET',redirect:'follow'});if(!r.ok)throw new Error('HTTP '+r.status);return r;}
+async function gsPost(body){const c=gsCfg();
+  const r=await fetch(c.url,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({key:c.key||''},body))});
+  if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();if(!j.ok)throw new Error(j.error||'Apps Script báo lỗi');return j;}
+$('gsSave').onclick=async()=>{
+  const url=$('gsUrl').value.trim(),key=$('gsKey').value.trim();
+  if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)){gsStatus('URL phải bắt đầu bằng https://script.google.com/macros/s/… và kết thúc bằng /exec','bad');return;}
+  store.set('hv_gs',{url,key,auto:$('gsAuto').checked});pingSheet();
+};
+async function pingSheet(){
+  gsStatus('Đang kiểm tra kết nối…');
+  try{const j=await (await gsGet({action:'ping'})).json();
+    if(!j.ok)throw new Error(j.error||'Không hợp lệ');
+    gsStatus('Đã kết nối “'+j.spreadsheet+'” · '+j.runs+' lần chạy, '+j.timeseries+' dòng chuỗi thời gian','ok');}
+  catch(e){gsStatus('Không kết nối được: '+e.message+'. Kiểm tra quyền truy cập Web App là “Bất kỳ ai” và mã khóa.','bad');}
+}
+async function sendRuns(runs,withRows,what){
+  if(!gsCfg().url){gsStatus('Chưa có URL Web App. Dán URL rồi bấm “Lưu và kiểm tra”.','bad');document.querySelector('#tabs button[data-v=data]').click();return;}
+  const batch=withRows?6:200;let saved=0,dup=0;
+  try{
+    for(let i=0;i<runs.length;i+=batch){
+      gsStatus('Đang gửi '+what+'… '+Math.min(i+batch,runs.length)+'/'+runs.length);
+      const part=runs.slice(i,i+batch).map(R=>({summary:summaryOf(R),rows:withRows?R.rows:[]}));
+      const j=await gsPost({action:'saveRuns',runs:part});saved+=j.saved.length;dup+=j.duplicates.length;
+    }
+    gsStatus('Đã lưu '+saved+' lần chạy lên Sheet'+(dup?' · bỏ qua '+dup+' lần đã có':''),'ok');
+  }catch(e){gsStatus('Gửi thất bại: '+e.message,'bad');}
+}
+async function gsCsv(table){
+  if(!gsCfg().url){gsStatus('Chưa có URL Web App.','bad');return;}
+  gsStatus('Đang tải '+table+' từ Sheet…');
+  try{const r=await gsGet({action:'csv',table,sep:sep()});const t=(await r.text()).replace(/^\uFEFF/,'');
+    if(/^\s*\{/.test(t)){const j=JSON.parse(t);throw new Error(j.error||'Lỗi');}
+    openCsv('sheet_'+table+'_'+stamp()+'.csv',t.replace(/\r?\n/g,'\r\n'),'Google Sheet · '+table);gsStatus('Đã tải '+table+' từ Sheet','ok');}
+  catch(e){gsStatus('Không tải được: '+e.message,'bad');}
+}
+$('gsRuns').onclick=()=>gsCsv('runs');
+$('gsTs').onclick=()=>gsCsv('timeseries');
+
+// ---------- loop ----------
+function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  const sc=renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360));SM.mat.uniforms.uScale.value=sc;FI.mat.uniforms.uScale.value=sc;drawChart();}
+window.addEventListener('resize',resize);
+let last=performance.now(),uiAcc=1;
+function frame(now){const rdt=Math.min(0.05,(now-last)/1000);last=now;
+  const R=S.run;
+  if(S.playing&&!R.done){let sdt=rdt*S.speed;while(sdt>1e-9&&!R.done){const d=Math.min(DT_MODEL,sdt);
+      if(R.t>=S.nextJet&&R.t>R.p.T0+60&&R.t<R.p.T1+900){jetBurst();S.nextJet=R.t+25+Math.random()*70;}
+      liveStep(d);sdt-=d;}}
+  updateVisuals(S.playing?rdt:rdt*0.25);updateCamera(rdt);
+  uiAcc+=rdt;if(uiAcc>0.2){uiAcc=0;updateUI();}
+  renderer.render(scene,camera);requestAnimationFrame(frame);}
+
+setView('cut');Object.assign(cam,goal);
+resize();
+while(S.run.t<360)liveStep(DT_MODEL);   // open on a developed fire at T+06:00
+for(let i=0;i<40;i++)updateVisuals(0.03);
+updateUI();renderHistory();
+if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){S.speed=1;document.querySelectorAll('#speed button').forEach(x=>x.classList.toggle('on',x.dataset.v==='1'));}
+window.HV={S,runFast,summaryOf,toCSV};
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
